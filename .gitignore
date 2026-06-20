@@ -1,7 +1,8 @@
 # Ignore in all directories
 **/.DS_Store
-#**/.env
-**/.env.example
+# Ignora los .env reales pero mantiene versionado el .env.example
+**/.env
+!**/.env.example
 **/node_modules
 **/prompts_master.md
 

@@ -14,26 +14,98 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+// =====================================================================
+// ENUMS
+// El ERD modela los estados/roles como string. Los convertimos a enums
+// para garantizar la integridad de datos a nivel de base de datos.
+// Los nombres de tipo se mapean a snake_case (@@map); los valores van en
+// MAYÚSCULAS por convención.
+// =====================================================================
+
+enum EmployeeRole {
+  RECRUITER
+  HIRING_MANAGER
+  INTERVIEWER
+  ADMIN
+
+  @@map("employee_role")
+}
+
+enum PositionStatus {
+  DRAFT
+  OPEN
+  PAUSED
+  CLOSED
+  FILLED
+
+  @@map("position_status")
+}
+
+enum EmploymentType {
+  FULL_TIME
+  PART_TIME
+  CONTRACT
+  INTERNSHIP
+  TEMPORARY
+  FREELANCE
+
+  @@map("employment_type")
+}
+
+enum ApplicationStatus {
+  APPLIED
+  SCREENING
+  INTERVIEWING
+  OFFER
+  HIRED
+  REJECTED
+  WITHDRAWN
+
+  @@map("application_status")
+}
+
+enum InterviewResult {
+  PENDING
+  PASSED
+  FAILED
+  ON_HOLD
+  NO_SHOW
+
+  @@map("interview_result")
+}
+
+// =====================================================================
+// CANDIDATO Y SU INFORMACIÓN (modelos base existentes)
+// Al borrar un candidato se borra en cascada toda su información asociada
+// (cumplimiento GDPR: derecho al olvido).
+// =====================================================================
+
 model Candidate {
-  id                Int               @id @default(autoincrement())
-  firstName         String            @db.VarChar(100)
-  lastName          String            @db.VarChar(100)
-  email             String            @unique @db.VarChar(255)
-  phone             String?           @db.VarChar(15)
-  address           String?           @db.VarChar(100)
-  educations        Education[]
-  workExperiences   WorkExperience[]
-  resumes           Resume[]
+  id              Int              @id @default(autoincrement())
+  firstName       String           @map("first_name") @db.VarChar(100)
+  lastName        String           @map("last_name") @db.VarChar(100)
+  email           String           @unique @db.VarChar(255)
+  phone           String?          @db.VarChar(15)
+  address         String?          @db.VarChar(100)
+  educations      Education[]
+  workExperiences WorkExperience[]
+  resumes         Resume[]
+  applications    Application[]
+
+  @@map("candidate")
 }
 
 model Education {
-  id            Int       @id @default(autoincrement())
-  institution   String    @db.VarChar(100)
-  title         String    @db.VarChar(250)
-  startDate     DateTime
-  endDate       DateTime?
-  candidateId   Int
-  candidate     Candidate @relation(fields: [candidateId], references: [id])
+  id          Int       @id @default(autoincrement())
+  institution String    @db.VarChar(100)
+  title       String    @db.VarChar(250)
+  startDate   DateTime  @map("start_date")
+  endDate     DateTime? @map("end_date")
+  candidateId Int       @map("candidate_id")
+  candidate   Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([candidateId])
+  @@map("education")
 }
 
 model WorkExperience {
@@ -41,17 +113,190 @@ model WorkExperience {
   company     String    @db.VarChar(100)
   position    String    @db.VarChar(100)
   description String?   @db.VarChar(200)
-  startDate   DateTime
-  endDate     DateTime?
-  candidateId Int
-  candidate   Candidate @relation(fields: [candidateId], references: [id])
+  startDate   DateTime  @map("start_date")
+  endDate     DateTime? @map("end_date")
+  candidateId Int       @map("candidate_id")
+  candidate   Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([candidateId])
+  @@map("work_experience")
 }
 
 model Resume {
   id          Int       @id @default(autoincrement())
-  filePath    String    @db.VarChar(500)
-  fileType    String    @db.VarChar(50)
-  uploadDate  DateTime
-  candidateId Int
-  candidate   Candidate @relation(fields: [candidateId], references: [id])
+  filePath    String    @map("file_path") @db.VarChar(500)
+  fileType    String    @map("file_type") @db.VarChar(50)
+  uploadDate  DateTime  @map("upload_date")
+  candidateId Int       @map("candidate_id")
+  candidate   Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([candidateId])
+  @@map("resume")
+}
+
+// =====================================================================
+// EMPRESA Y EMPLEADOS
+// La descripción de la empresa vive en Company (antes estaba duplicada en
+// Position como companyDescription -> dependencia transitiva, 3FN).
+// =====================================================================
+
+model Company {
+  id          Int        @id @default(autoincrement())
+  name        String     @db.VarChar(255)
+  description String?    @db.Text
+  createdAt   DateTime   @default(now()) @map("created_at")
+  updatedAt   DateTime   @updatedAt @map("updated_at")
+  employees   Employee[]
+  positions   Position[]
+
+  @@map("company")
+}
+
+model Employee {
+  id        Int          @id @default(autoincrement())
+  companyId Int          @map("company_id")
+  name      String       @db.VarChar(150)
+  email     String       @unique @db.VarChar(255)
+  role      EmployeeRole @default(INTERVIEWER)
+  isActive  Boolean      @default(true) @map("is_active")
+  createdAt DateTime     @default(now()) @map("created_at")
+  updatedAt DateTime     @updatedAt @map("updated_at")
+
+  company    Company     @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  interviews Interview[]
+
+  // Compuesto: sirve búsquedas por empresa y "empleados activos de una
+  // empresa"; la columna líder (company_id) cubre además la FK.
+  @@index([companyId, isActive])
+  @@map("employee")
+}
+
+// =====================================================================
+// POSICIONES (ofertas de empleo)
+// Relación N:1 con InterviewFlow: un flujo de entrevistas se reutiliza
+// en varias posiciones (mejora frente al 1:1 literal del ERD).
+// =====================================================================
+
+model Position {
+  id                  Int             @id @default(autoincrement())
+  companyId           Int             @map("company_id")
+  interviewFlowId     Int             @map("interview_flow_id")
+  title               String          @db.VarChar(255)
+  description         String?         @db.Text
+  status              PositionStatus  @default(DRAFT)
+  isVisible           Boolean         @default(false) @map("is_visible")
+  location            String?         @db.VarChar(255)
+  jobDescription      String?         @map("job_description") @db.Text
+  requirements        String?         @db.Text
+  responsibilities    String?         @db.Text
+  salaryMin           Decimal?        @map("salary_min") @db.Decimal(10, 2)
+  salaryMax           Decimal?        @map("salary_max") @db.Decimal(10, 2)
+  employmentType      EmploymentType? @map("employment_type")
+  benefits            String?         @db.Text
+  // contactInfo se mantiene en Position: es el contacto de ESTA oferta,
+  // no depende transitivamente de Company (a diferencia de la descripción
+  // de empresa, que se ha normalizado a Company.description).
+  contactInfo         String?         @map("contact_info") @db.VarChar(255)
+  applicationDeadline DateTime?       @map("application_deadline") @db.Date
+  createdAt           DateTime        @default(now()) @map("created_at")
+  updatedAt           DateTime        @updatedAt @map("updated_at")
+
+  company       Company       @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  interviewFlow InterviewFlow @relation(fields: [interviewFlowId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  applications  Application[]
+
+  @@index([companyId])
+  @@index([interviewFlowId])
+  // Compuesto: sirve el listado de ofertas por estado y el caso frecuente
+  // "abiertas y visibles". La columna líder cubre los filtros sólo por status.
+  @@index([status, isVisible])
+  @@index([applicationDeadline])
+  @@map("position")
+}
+
+// =====================================================================
+// FLUJO DE ENTREVISTAS
+// =====================================================================
+
+model InterviewFlow {
+  id          Int             @id @default(autoincrement())
+  description String          @db.VarChar(255)
+  createdAt   DateTime        @default(now()) @map("created_at")
+  updatedAt   DateTime        @updatedAt @map("updated_at")
+  positions   Position[]
+  steps       InterviewStep[]
+
+  @@map("interview_flow")
+}
+
+model InterviewType {
+  id          Int             @id @default(autoincrement())
+  name        String          @db.VarChar(100)
+  description String?         @db.Text
+  steps       InterviewStep[]
+
+  @@map("interview_type")
+}
+
+model InterviewStep {
+  id              Int    @id @default(autoincrement())
+  interviewFlowId Int    @map("interview_flow_id")
+  interviewTypeId Int    @map("interview_type_id")
+  name            String @db.VarChar(100)
+  orderIndex      Int    @map("order_index")
+
+  interviewFlow InterviewFlow @relation(fields: [interviewFlowId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  interviewType InterviewType @relation(fields: [interviewTypeId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  interviews    Interview[]
+
+  // No puede haber dos pasos con el mismo orden dentro del mismo flujo.
+  @@unique([interviewFlowId, orderIndex])
+  @@index([interviewTypeId])
+  @@map("interview_step")
+}
+
+// =====================================================================
+// CANDIDATURAS Y ENTREVISTAS
+// =====================================================================
+
+model Application {
+  id              Int               @id @default(autoincrement())
+  positionId      Int               @map("position_id")
+  candidateId     Int               @map("candidate_id")
+  applicationDate DateTime          @default(now()) @map("application_date") @db.Date
+  status          ApplicationStatus @default(APPLIED)
+  notes           String?           @db.Text
+
+  position   Position    @relation(fields: [positionId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  candidate  Candidate   @relation(fields: [candidateId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  interviews Interview[]
+
+  // Un candidato no puede aplicar dos veces a la misma posición.
+  @@unique([positionId, candidateId])
+  @@index([positionId])
+  @@index([candidateId])
+  @@index([status])
+  @@index([applicationDate])
+  @@map("application")
+}
+
+model Interview {
+  id              Int             @id @default(autoincrement())
+  applicationId   Int             @map("application_id")
+  interviewStepId Int             @map("interview_step_id")
+  employeeId      Int             @map("employee_id")
+  interviewDate   DateTime?       @map("interview_date") @db.Date
+  result          InterviewResult @default(PENDING)
+  score           Int?
+  notes           String?         @db.Text
+
+  application   Application   @relation(fields: [applicationId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  interviewStep InterviewStep @relation(fields: [interviewStepId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  employee      Employee      @relation(fields: [employeeId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@index([applicationId])
+  @@index([interviewStepId])
+  @@index([employeeId])
+  @@index([interviewDate])
+  @@map("interview")
 }
